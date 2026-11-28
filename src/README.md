@@ -23,3 +23,12 @@ Tudo em Python (numpy, trimesh, scikit-image, fast-simplification, Pillow, OpenE
 - Peças da Meshy: reduzir para ≥150k faces (abaixo disso as costuras de UV estragam), Taubin leve (6 passos),
   e NÃO usar o normal map da Meshy depois de reduzir (não encaixa). Ver src/cadeira/build_cadeira.py.
 - Por fazer: cómoda, armário e mesa de vidro também não têm normais (caixas — o efeito é menor, mas os cantos boleados ficam facetados).
+
+## Botão 3D/AR para lojas (28/11/2026)
+- `ar.js` (raiz): botão para colar na página de produto de qualquer loja:
+  `<div class="moveis3d" data-peca="cadeira"></div><script src="https://frede2.github.io/moveis-3d/ar.js" defer></script>`
+  Computador: janela com o 3D (página da peça com ?embed=1) + QR code. Telemóvel: abre a peça com ?ar=1 (botão AR destacado).
+- `assets/peca.js`: incluído em todas as páginas de peça (QR no computador, ?embed=1, ?ar=1).
+- `<peca>/qr.svg`: QR para `<peca>/?ar=1` (gerar com python `qrcode`, SvgPathImage).
+- `loja-demo/`: loja fictícia para mostrar o botão a clientes (?p=<peca>).
+- Peça nova: lembrar de qr.svg + `<script src="../assets/peca.js">` no <head>.
