@@ -52,9 +52,29 @@ m.update_faces(m.triangles_center[:, 1] > CUT); m.remove_unreferenced_vertices()
 m.apply_translation([0, -DROP, 0])
 uv = m.visual.uv.copy()
 
-# normais suaves: calcula numa cópia soldada por posição (ignora as costuras de UV) e devolve a cada vértice
+# --- corrigir a geometria da IA nas costas (coordenadas finais, DROP=0.04) ---
+SEAM_Y = 1.047
 w = trimesh.Trimesh(m.vertices.copy(), m.faces.copy(), process=False); w.merge_vertices(merge_tex=True, merge_norm=True)
 idx = cKDTree(w.vertices).query(m.vertices)[1]
+V = w.vertices.copy()
+# alisar o relevo irregular da costura: membrana (Laplace) resolvida de uma vez, presa à pele à volta
+import scipy.sparse as sp, scipy.sparse.linalg as spl
+def z_ref(x, y):
+    return -0.234 - 0.4 * (y - 0.55) + 0.032 * (x / 0.15) ** 2
+band = (np.abs(V[:, 1] - 1.05) < 0.032) & (V[:, 2] < -0.15) & (np.abs(V[:, 0]) < 0.175) & (w.vertex_normals[:, 2] < -0.3)
+E = w.edges_unique
+A = sp.coo_matrix((np.ones(len(E) * 2), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), shape=(len(V), len(V))).tocsr()
+Dg = sp.diags(np.asarray(A.sum(1)).ravel())
+L = (Dg - A).tocsr()
+f = np.where(band)[0]; bnd = np.where(~band)[0]
+Lff = L[f][:, f]; rhs = -L[f][:, bnd] @ V[bnd]
+V[f] = np.stack([spl.spsolve(Lff.tocsc(), rhs[:, k]) for k in range(3)], 1)
+flat = np.zeros(len(V), bool)
+w.vertices = V
+m.vertices = V[idx]
+print("placa achatada:", int(flat.sum()), "vértices; costura alisada:", int(band.sum()))
+
+# normais suaves: calcula numa cópia soldada por posição (ignora as costuras de UV) e devolve a cada vértice
 normals = w.vertex_normals[idx]
 
 # texturas
@@ -77,6 +97,21 @@ to_leath = shell & (frac < 0.30)
 bc2 = np.where(to_shell[..., None], shell_col, bc2)
 bc2 = np.where(to_leath[..., None], leath_col, bc2)
 print("salpicos corrigidos:", int(to_shell.sum()), int(to_leath.sum()))
+# pintar a faixa da costura das costas com a cor antracite (o vinco e os pontos são geometria)
+from PIL import ImageDraw
+SY = SEAM_Y
+fc = m.triangles_center
+band = (np.abs(fc[:, 1] - 1.05) < 0.03) & (fc[:, 2] < -0.15) & (m.face_normals[:, 2] < -0.3)
+mask_img = Image.new("L", (bc2.shape[1], bc2.shape[0]), 0); dr = ImageDraw.Draw(mask_img)
+Hh, Ww = bc2.shape[:2]
+for f in m.faces[band]:
+    t = m.visual.uv[f]; dr.polygon([(u * (Ww - 1), (1 - v) * (Hh - 1)) for u, v in t], fill=255)
+bm = np.asarray(mask_img) > 0
+if bm.any():
+    ref = shell & ~bm
+    col = np.median(bc2[ref][::50], axis=0)
+    bc2[bm] = col
+    print("faixa da costura repintada:", int(bm.sum()), "px")
 mr2 = mr.copy()
 mr2[..., 1] = np.where(metal, 51, np.clip(mr[..., 1], 70, 150))                  # alumínio acetinado; pele semi-mate
 
@@ -96,8 +131,11 @@ m.visual = TextureVisuals(uv=uv, material=PBRMaterial(**kw))
 m.vertex_normals = normals
 
 from base_estrela import build_base
+import detalhes
+sw = trimesh.Trimesh(m.vertices, m.faces, process=False)
+extra = detalhes.suporte(bottom=(0.0, 0.400, -0.334), top_y=0.538, top_z=-0.268, wb=0.372, wt=0.250) + detalhes.costura(sw, SEAM_Y)
 sc = trimesh.Scene(); sc.add_geometry(m, node_name="cadeira", geom_name="cadeira")
-for name, part, pm in build_base(top=CUT - DROP + 0.02):
+for name, part, pm in build_base(top=CUT - DROP + 0.02) + extra:
     vn = part.vertex_normals.copy()
     part.visual = TextureVisuals(material=pm); part.vertex_normals = vn
     sc.add_geometry(part, node_name=name, geom_name=name)
