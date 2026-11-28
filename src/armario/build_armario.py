@@ -24,7 +24,10 @@ T = "/home/claude/armario/tex"
 c = np.asarray(Image.open(f"{T}/hinoki_diff.jpg")).astype(np.float32) / 255
 # hinoki scan is already a clean light softwood; warm it towards raw pine
 mean = c.reshape(-1, 3).mean(0)
-col = np.clip(c / mean * np.array([0.90, 0.79, 0.60]), 0, 1)
+lum = (c * [0.2126, 0.7152, 0.0722]).sum(-1, keepdims=True)
+c = c * 0.6 + lum * 0.4                                   # drop the grey/blue cast of the scan
+mean = c.reshape(-1, 3).mean(0)
+col = np.clip(c / mean * np.array([0.89, 0.77, 0.56]), 0, 1)   # warm honey pine
 nor = Image.open(f"{T}/hinoki_nor_gl.jpg").convert("RGB")
 rough = np.asarray(Image.open(f"{T}/hinoki_rough.jpg").convert("L")).astype(np.float32) / 255
 rough = np.clip(0.55 + 0.35 * (rough - rough.mean()), 0.4, 0.85)   # raw (unvarnished) wood: fairly matte
