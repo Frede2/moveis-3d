@@ -112,12 +112,24 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
     });
   };
   let innerTimer;
+  // Android AR (Scene Viewer) has no buttons of its own: before opening AR, load the file in the chosen state
+  const arBtn = mv.querySelector('[slot="ar-button"]');
+  if (/Android/i.test(navigator.userAgent)) {
+    arBtn.addEventListener("click", (e) => {
+      const want = doors.getAttribute("aria-pressed") === "true" ? "armario_aberto.glb" : "armario_anim.glb";
+      if (mv.src.endsWith(want)) return;
+      e.stopImmediatePropagation(); e.preventDefault();
+      mv.addEventListener("load", () => mv.activateAR(), { once: true });
+      mv.src = want;
+    }, true);
+  }
   doors.addEventListener("click", () => {
     const open = doors.getAttribute("aria-pressed") !== "true";
     doors.setAttribute("aria-pressed", String(open));
     doors.textContent = open ? "Fechar portas" : "Abrir portas";
     mv.removeAttribute("auto-rotate"); spin.setAttribute("aria-pressed", "false");
     // one animation ("abrir"), scrubbed forwards to open and backwards to close
+    if (!mv.src.endsWith("armario_anim.glb")) mv.src = "armario_anim.glb";
     mv.animationName = "abrir"; mv.pause();
     const from = mv.currentTime, to = open ? mv.duration - 0.002 : 0, t0 = performance.now(), ms = 1600 * Math.abs(to - from) / (mv.duration || 1.6);
     cancelAnimationFrame(window.__doorRaf);
