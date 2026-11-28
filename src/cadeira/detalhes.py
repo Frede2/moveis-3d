@@ -42,27 +42,61 @@ def resample(c, n):
     return np.stack([np.interp(t, seg, cc[:, k]) for k in range(2)], 1)
 
 
-def suporte(bottom=(0.0, 0.403, -0.320), top_y=0.522, top_z=-0.272, wb=0.352, wt=0.25):
-    """suporte traseiro: aro polido chanfrado + painel escuro rebaixado, inclinado como o encosto."""
-    o = np.array(bottom, float)
-    up = np.array([0, top_y - o[1], top_z - o[2]]); h = np.linalg.norm(up); up /= h
-    ex = np.array([1.0, 0, 0]); nrm = np.cross(ex, up)              # normal para fora (-z, ligeiramente p/ baixo)
+SUP = dict(bottom=(0.0, 0.398, -0.279), top=(0.545, -0.239), wb=0.34, wt=0.24)
+
+
+def sup_frame(bottom=None, top=None):
+    o = np.array(bottom or SUP["bottom"], float); ty, tz = top or SUP["top"]
+    up = np.array([0, ty - o[1], tz - o[2]]); h = np.linalg.norm(up); up /= h
+    ex = np.array([1.0, 0, 0]); nrm = np.cross(ex, up)
     if nrm[2] > 0: nrm = -nrm
+    return o, ex, up, nrm, h
+
+
+def inside_bracket(P, margin=0.004, depth=0.06):
+    """pontos dentro do volume do suporte (para apagar a placa da IA e a pele que ele ocupa)."""
+    o, ex, up, nrm, h = sup_frame(); wb, wt = SUP["wb"], SUP["wt"]
+    q = P - o; u, v, w = q @ ex, q @ up, q @ nrm
+    half = (wb + (wt - wb) * np.clip(v / h, 0, 1)) / 2
+    return (v > margin) & (v < h - margin) & (np.abs(u) < half - margin) & (w > -depth) & (w < 0.07)
+
+
+def suporte():
+    """suporte traseiro encastrado: aro polido chanfrado + painel escuro; em cima entra na pele,
+    em baixo continua numa ligação polida até ao mecanismo debaixo do assento."""
+    o, ex, up, nrm, h = sup_frame(); wb, wt = SUP["wb"], SUP["wt"]
     N = 96
     def ring(inset, depth, r):
         c = resample(trapezoid(wb, wt, h, r=r, inset=inset), N)
         return o + np.outer(c[:, 0], ex) + np.outer(c[:, 1], up) + nrm * depth
-    rings = [ring(0.0, -0.050, 0.014), ring(0.0, -0.003, 0.014), ring(0.0015, 0.0, 0.0125),
+    rings = [ring(0.004, -0.065, 0.012), ring(0.0, -0.004, 0.014), ring(0.0015, 0.0, 0.0125),
              ring(0.016, -0.002, 0.008), ring(0.0185, -0.0045, 0.006)]
-    frame = trimesh.Trimesh(*_tube(np.array(rings)), process=True); frame.fix_normals()
-    frame = shade(frame, 30)
+    V, F = _tube(np.array(rings))
+    a0 = rings[0]; V = np.vstack([V, a0.mean(0)]); c = len(V) - 1
+    F = np.vstack([F, [[c, (j + 1) % N, j] for j in range(N)]])          # tampa de trás
+    frame = trimesh.Trimesh(V, F, process=True); frame.fix_normals(); frame = shade(frame, 30)
     pc = resample(trapezoid(wb, wt, h, r=0.006, inset=0.0185), N)
     pts = o + np.outer(pc[:, 0], ex) + np.outer(pc[:, 1], up) + nrm * -0.0045
-    V = np.vstack([pts, pts.mean(0)]); F = [[N, i, (i + 1) % N] for i in range(N)]
-    panel = trimesh.Trimesh(V, np.array(F), process=True)
-    back = panel.copy(); back.invert()
-    panel = trimesh.util.concatenate([panel, back])        # visível dos dois lados
-    return [("suporte_aro", frame, ALU), ("suporte_painel", panel, PANEL)]
+    Vp = np.vstack([pts, pts.mean(0)]); Fp = [[N, i, (i + 1) % N] for i in range(N)]
+    panel = trimesh.Trimesh(Vp, np.array(Fp), process=True)
+    back = panel.copy(); back.invert(); panel = trimesh.util.concatenate([panel, back])
+    # ligação: do fundo do suporte para a frente, por baixo do encosto, até ao braço do mecanismo
+    k = 28; rr = []
+    for t in np.linspace(0, 1, k):
+        z = (o[2] + 0.012) * (1 - t) + (-0.085) * t
+        y = (o[1] + 0.006) * (1 - t) + 0.372 * t - 0.012 * np.sin(np.pi * t)
+        wdt = 0.20 * (1 - t) ** 1.4 + 0.085 * (1 - (1 - t) ** 1.4)
+        hgt = 0.030 * (1 - t) + 0.026 * t
+        pr = ring2(wdt, hgt)
+        rr.append(np.stack([pr[:, 0], y + pr[:, 1], np.full(len(pr), z)], 1))
+    link = shade(loft(np.array(rr)), 45)
+    return [("suporte_aro", frame, ALU), ("suporte_painel", panel, PANEL), ("suporte_ligacao", link, ALU)]
+
+
+def ring2(width, height, n=40, ex_=0.3):
+    t = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    return np.stack([np.sign(np.cos(t)) * np.abs(np.cos(t)) ** ex_ * width / 2,
+                     np.sign(np.sin(t)) * np.abs(np.sin(t)) ** ex_ * height / 2], 1)
 
 
 def _tube(R):
@@ -103,18 +137,36 @@ def _along(curve, step):
     return s[-1], lambda t: (at(curve, t), at(T, t), at(Nn, t))
 
 
+def _trim(mesh, c, end=0.012):
+    """fica só com o troço virado para trás (sem dar a volta às bordas) e afasta das pontas."""
+    _, _, tri = trimesh.proximity.closest_point(mesh, c)
+    ok = mesh.face_normals[tri][:, 2] < -0.75
+    # maior troço contínuo
+    best, cur, bs = (0, 0), 0, 0
+    for i, o_ in enumerate(np.r_[ok, False]):
+        if o_: cur += 1
+        else:
+            if cur > best[1] - best[0]: best = (i - cur, i)
+            cur = 0
+    c = c[best[0]:best[1]]
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(c, axis=0), axis=1))]
+    return c[(s > end) & (s < s[-1] - end)]
+
+
 def costura(mesh, y, rows=(-0.0045, 0.0045), stitch=0.0040, gap=0.0016, r=0.00062, lift=0.0008):
     """vinco escuro na costura + duas linhas de pesponto; cada linha segue a pele à sua própria altura."""
     parts = []
-    Lc, f = _along(seam_curve(mesh, y), 0.003)
+    gc = _trim(mesh, seam_curve(mesh, y)); x0, x1 = gc[:, 0].min(), gc[:, 0].max()
+    Lc, f = _along(gc, 0.003)
     tt = np.linspace(0, Lc, max(8, int(Lc / 0.003))); C, Tn, Nr = f(tt)
-    ang = np.linspace(0, 2 * np.pi, 6, endpoint=False); rg = 0.0010
+    ang = np.linspace(0, 2 * np.pi, 6, endpoint=False); rg = 0.0008
     R = np.array([C[i] + Nr[i] * 0.0004 + rg * (np.outer(np.cos(ang), Nr[i]) + np.outer(np.sin(ang), [0, 1, 0])) for i in range(len(C))])
     parts.append(("costura_vinco", shade(loft(R), 80), GROOVE))
     base = trimesh.creation.capsule(height=stitch - 2 * r, radius=r, count=[4, 3])
     pieces = []
     for dy in rows:
-        Lr, g = _along(seam_curve(mesh, y + dy), 0.003)
+        rc = seam_curve(mesh, y + dy); rc = rc[(rc[:, 0] >= x0) & (rc[:, 0] <= x1)]
+        Lr, g = _along(rc, 0.003)
         t = np.arange(stitch / 2, Lr - stitch / 2, stitch + gap); C, Tn, Nr = g(t)
         for c, tn, nr in zip(C, Tn, Nr):
             M = np.eye(4); bz = tn / np.linalg.norm(tn); by = np.array([0, 1.0, 0]); bx = np.cross(by, bz); bx /= np.linalg.norm(bx); by = np.cross(bz, bx)

@@ -69,6 +69,11 @@ L = (Dg - A).tocsr()
 f = np.where(band)[0]; bnd = np.where(~band)[0]
 Lff = L[f][:, f]; rhs = -L[f][:, bnd] @ V[bnd]
 V[f] = np.stack([spl.spsolve(Lff.tocsc(), rhs[:, k]) for k in range(3)], 1)
+# vinco real da costura: as duas peças de pele "almofadam" e a costura afunda ~1,5 mm
+w.vertices = V
+nz = w.vertex_normals
+dent = 0.0016 * np.exp(-((V[:, 1] - SEAM_Y) / 0.0045) ** 2) * band * np.clip((0.17 - np.abs(V[:, 0])) / 0.04, 0, 1)
+V = V - nz * dent[:, None]
 flat = np.zeros(len(V), bool)
 w.vertices = V
 m.vertices = V[idx]
@@ -76,6 +81,10 @@ print("placa achatada:", int(flat.sum()), "vértices; costura alisada:", int(ban
 
 # normais suaves: calcula numa cópia soldada por posição (ignora as costuras de UV) e devolve a cada vértice
 normals = w.vertex_normals[idx]
+import detalhes
+cut_sup = detalhes.inside_bracket(m.triangles_center)
+m.update_faces(~cut_sup)
+print("faces apagadas no lugar do suporte:", int(cut_sup.sum()))
 
 # texturas
 bc = np.asarray(mat.baseColorTexture.convert("RGB")).astype(np.float32)
@@ -133,7 +142,7 @@ m.vertex_normals = normals
 from base_estrela import build_base
 import detalhes
 sw = trimesh.Trimesh(m.vertices, m.faces, process=False)
-extra = detalhes.suporte(bottom=(0.0, 0.400, -0.334), top_y=0.538, top_z=-0.268, wb=0.372, wt=0.250) + detalhes.costura(sw, SEAM_Y)
+extra = detalhes.suporte() + detalhes.costura(sw, SEAM_Y)
 sc = trimesh.Scene(); sc.add_geometry(m, node_name="cadeira", geom_name="cadeira")
 for name, part, pm in build_base(top=CUT - DROP + 0.02) + extra:
     vn = part.vertex_normals.copy()
