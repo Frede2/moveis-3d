@@ -137,3 +137,75 @@ if __name__ == "__main__":
         sc.export(out)
         print(out, np.round(sc.extents, 3), sum(len(g.faces) for g in sc.geometry.values()), "tris",
               round(os.path.getsize(out) / 1e6, 2), "MB")
+
+
+# ---------------------------------------------------------------- animated version (doors open/close)
+def assemble_anim():
+    """Doors as their own nodes, pivoting on the hinge; glTF animations 'abrir' and 'fechar' added afterwards."""
+    sc = trimesh.Scene()
+    i = 0
+    for name, m, mat in parts:
+        mm = m.copy(); uv = getattr(m, "_uv", None)
+        mm.visual = TextureVisuals(uv=uv, material=mat) if uv is not None else TextureVisuals(material=mat)
+        sc.add_geometry(mm, node_name=f"{name}_{i}", geom_name=f"{name}_{i}"); i += 1
+    for side in (-1, 1):
+        door_node = f"porta_{'esq' if side < 0 else 'dir'}"
+        hinge = np.array([side * W / 2, LEG, ZF])
+        sc.graph.update(frame_from="world", frame_to=door_node, matrix=trimesh.transformations.translation_matrix(hinge))
+        for j, m in enumerate(door(side)):
+            mm = m.copy(); mm.visual = TextureVisuals(uv=m._uv, material=PINE)
+            sc.add_geometry(mm, node_name=f"{door_node}_{j}", geom_name=f"{door_node}_g{j}", parent_node_name=door_node)
+    return sc
+
+
+def add_door_animation(path, open_deg=100, dur=1.6, n=40):
+    import json, struct
+    data = open(path, "rb").read()
+    jl = struct.unpack("<I", data[12:16])[0]
+    js = json.loads(data[20:20 + jl])
+    bl = struct.unpack("<I", data[20 + jl:24 + jl])[0]
+    binc = bytearray(data[28 + jl:28 + jl + bl])
+    t = np.linspace(0, 1, n)
+    ease = t * t * (3 - 2 * t)                               # smoothstep
+    times = (t * dur).astype(np.float32)
+
+    def add_acc(arr, typ):
+        nonlocal binc
+        while len(binc) % 4: binc.append(0)
+        off = len(binc); raw = arr.astype(np.float32).tobytes(); binc += raw
+        js["bufferViews"].append({"buffer": 0, "byteOffset": off, "byteLength": len(raw)})
+        acc = {"bufferView": len(js["bufferViews"]) - 1, "componentType": 5126, "count": int(arr.shape[0]), "type": typ}
+        if typ == "SCALAR":
+            acc["min"] = [float(arr.min())]; acc["max"] = [float(arr.max())]
+        js["accessors"].append(acc)
+        return len(js["accessors"]) - 1
+
+    t_acc = add_acc(times, "SCALAR")
+    anims = {"abrir": [], "fechar": []}
+    for name in ("porta_esq", "porta_dir"):
+        node = next(i for i, nd in enumerate(js["nodes"]) if nd.get("name") == name)
+        side = -1 if name.endswith("esq") else 1
+        for anim, e in (("abrir", ease), ("fechar", 1 - ease)):
+            a = np.radians(open_deg) * side * e
+            q = np.c_[np.zeros(n), np.sin(a / 2), np.zeros(n), np.cos(a / 2)]
+            anims[anim].append((node, add_acc(q, "VEC4")))
+    js["animations"] = []
+    for anim, chans in anims.items():
+        A = {"name": anim, "samplers": [], "channels": []}
+        for node, q_acc in chans:
+            A["samplers"].append({"input": t_acc, "output": q_acc, "interpolation": "LINEAR"})
+            A["channels"].append({"sampler": len(A["samplers"]) - 1, "target": {"node": node, "path": "rotation"}})
+        js["animations"].append(A)
+    while len(binc) % 4: binc.append(0)
+    js["buffers"][0]["byteLength"] = len(binc)
+    jb = json.dumps(js, separators=(",", ":")).encode(); jb += b" " * ((4 - len(jb) % 4) % 4)
+    out = struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(jb) + 8 + len(binc)) + struct.pack("<I4s", len(jb), b"JSON") + jb + \
+        struct.pack("<I4s", len(binc), b"BIN\x00") + bytes(binc)
+    open(path, "wb").write(out)
+
+
+if __name__ == "__main__" and os.environ.get("ANIM"):
+    sc = assemble_anim()
+    sc.export("armario_anim.glb")
+    add_door_animation("armario_anim.glb")
+    print("armario_anim.glb", round(os.path.getsize("armario_anim.glb") / 1e6, 2), "MB")

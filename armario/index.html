@@ -52,7 +52,7 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
     </div>
   </div>
   <div class="stage">
-    <model-viewer id="mv" src="armario.glb" ios-src="armario.usdz" alt="Modelo 3D de um roupeiro de pinho maciço com duas portas almofadadas de tábuas verticais, puxadores de madeira e pés à vista"
+    <model-viewer id="mv" src="armario_anim.glb" ios-src="armario.usdz" animation-name="abrir" animation-crossfade-duration="0" alt="Modelo 3D de um roupeiro de pinho maciço com duas portas almofadadas de tábuas verticais, puxadores de madeira e pés à vista"
       camera-controls touch-action="pan-y" auto-rotate auto-rotate-delay="1500" rotation-per-second="18deg"
       camera-orbit="-30deg 80deg 6m" min-camera-orbit="auto 10deg auto" max-camera-orbit="auto 95deg 4m"
       shadow-intensity="1.1" shadow-softness="0.8" exposure="1.05" environment-image="../env/estudio_1k.hdr"
@@ -95,12 +95,41 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
   const view = (orbit) => { spin.setAttribute("aria-pressed", "false"); mv.removeAttribute("auto-rotate"); if (mv.resetTurntableRotation) mv.resetTurntableRotation(0); mv.cameraOrbit = orbit; };
   document.getElementById("front").addEventListener("click", () => view("0deg 86deg 5.6m"));
   const doors = document.getElementById("doors");
+  // Doors open/close with the model's own glTF animations; interior measurements appear when open
+  const inner = [  // [x, y, z, text] in metres, model coordinates
+    [0.24, 0.265, 0.26, "27 cm"], [0.24, 0.583, 0.26, "36,5 cm"], [0.24, 1.145, 0.26, "76 cm"], [0.24, 1.708, 0.26, "36,5 cm"],
+    [-0.24, 1.12, 0.26, "Cabides · 142 cm"]
+  ];
+  const showInner = (on) => {
+    mv.querySelectorAll(".innerlbl").forEach(e => e.remove());
+    if (!on) return;
+    inner.forEach(([x, y, z, t], i) => {
+      const b = document.createElement("div");
+      b.slot = `hotspot-in${i}`; b.dataset.position = `${x}m ${y}m ${z}m`; b.dataset.normal = "0m 0m 1m";
+      b.className = "innerlbl"; b.textContent = t;
+      b.style.cssText = "font:600 12px Inter,sans-serif;background:#e8251a;color:#fff;padding:2px 7px;border-radius:6px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .4s";
+      mv.appendChild(b); requestAnimationFrame(() => b.style.opacity = 1);
+    });
+  };
+  let innerTimer;
   doors.addEventListener("click", () => {
     const open = doors.getAttribute("aria-pressed") !== "true";
     doors.setAttribute("aria-pressed", String(open));
     doors.textContent = open ? "Fechar portas" : "Abrir portas";
-    mv.src = open ? "armario_aberto.glb" : "armario.glb";
-    mv.setAttribute("ios-src", open ? "armario_aberto.usdz" : "armario.usdz");
+    mv.removeAttribute("auto-rotate"); spin.setAttribute("aria-pressed", "false");
+    // one animation ("abrir"), scrubbed forwards to open and backwards to close
+    mv.animationName = "abrir"; mv.pause();
+    const from = mv.currentTime, to = open ? mv.duration - 0.002 : 0, t0 = performance.now(), ms = 1600 * Math.abs(to - from) / (mv.duration || 1.6);
+    cancelAnimationFrame(window.__doorRaf);
+    const step = (now) => {
+      const k = ms ? Math.min(1, (now - t0) / ms) : 1;
+      mv.currentTime = from + (to - from) * k;
+      if (k < 1) window.__doorRaf = requestAnimationFrame(step);
+    };
+    window.__doorRaf = requestAnimationFrame(step);
+    mv.setAttribute("ios-src", open ? "armario_aberto.usdz" : "armario.usdz");   // iPhone AR shows the matching state
+    clearTimeout(innerTimer); showInner(false);
+    if (open) { view("-15deg 84deg 6.2m"); innerTimer = setTimeout(() => showInner(true), 1500); }
   });
   document.getElementById("top").addEventListener("click", () => view("-20deg 40deg 4.5m"));
   document.getElementById("side").addEventListener("click", () => view("90deg 86deg 5.6m"));
