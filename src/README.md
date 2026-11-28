@@ -15,3 +15,11 @@ Tudo em Python (numpy, trimesh, scikit-image, fast-simplification, Pillow, OpenE
 
 ## Cadeira — `cadeira/`
 `build_chair2.py` (usa `textures.py`) → `cadeira_detalhada.glb`. Ainda com texturas procedurais: é a próxima peça a melhorar.
+
+## Normais (importante, 28/11/2026)
+- Exportar SEMPRE com normais: `scene.export(path, include_normals=True)` e `mesh.vertex_normals` definidas.
+  Sem NORMAL no .glb o visualizador sombreia cada triângulo plano -> peças da IA parecem "lascadas".
+- Para .glb já feitos: `python3 src/tools/add_normals.py in.glb out.glb` (só malhas texturadas grandes; `--all` para todas).
+- Peças da Meshy: reduzir para ≥150k faces (abaixo disso as costuras de UV estragam), Taubin leve (6 passos),
+  e NÃO usar o normal map da Meshy depois de reduzir (não encaixa). Ver src/cadeira/build_cadeira.py.
+- Por fazer: cómoda, armário e mesa de vidro também não têm normais (caixas — o efeito é menor, mas os cantos boleados ficam facetados).
